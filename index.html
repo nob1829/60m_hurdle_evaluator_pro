@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>60mハードル評価アプリ Pro</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "ヒラギノ角ゴ ProN W3","Hiragino Kaku Gothic ProN","Yu Gothic", "メイリオ", Meiryo, sans-serif; margin: 20px; }
+  .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; max-width: 760px; margin: 0 auto 16px auto; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+  h1 { font-size: 20px; margin: 0 0 8px 0; }
+  h2 { font-size: 16px; margin: 16px 0 8px 0; }
+  label { display:block; font-size: 13px; color:#374151; margin:8px 0 4px; }
+  input, select, button { font-size: 14px; padding: 8px 10px; border:1px solid #d1d5db; border-radius: 8px; width: 100%; box-sizing: border-box; }
+  input[type="number"] { text-align: right; }
+  .row { display:flex; gap:12px; }
+  .row > div { flex:1; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:9999px; background:#f3f4f6; font-size: 12px; }
+  .muted { color:#6b7280; font-size: 12px; }
+  .danger { color:#b91c1c; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .btn { background:#111827; color:white; border:none; padding:8px 12px; border-radius:10px; cursor:pointer; }
+  .btn.secondary { background:#374151; }
+  .btn.ghost { background:white; color:#374151; border:1px solid #d1d5db; }
+  .range p { margin: 2px 0; font-size: 14px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>60mハードル評価アプリ <span class="pill">Pro</span></h1>
+    <p class="muted">半角数字＋小数点のみ（例：10.34）。</p>
+
+    <div class="row">
+      <div>
+        <label>性別</label>
+        <select id="gender"><option>男子</option><option>女子</option></select>
+      </div>
+      <div>
+        <label>100m走タイム（秒）</label>
+        <input id="t100" type="text" placeholder="例：11.25">
+      </div>
+    </div>
+
+    <button class="btn" id="btnPredict">目標と基準を表示</button>
+
+    <div id="result" style="display:none;">
+      <h2>目標と評価基準</h2>
+      <p>目標60mH：<strong id="pred"></strong> 秒</p>
+      <div class="range" id="ranges"></div>
+
+      <div class="row" style="margin-top:8px;">
+        <div><label>60mH 実測（秒）</label><input id="t60" type="text" placeholder="例：9.85"></div>
+        <div style="align-self:end;"><button class="btn secondary" id="btnEval">評価する</button></div>
+      </div>
+      <p id="evalText" style="font-size:16px; margin-top:6px;"></p>
+      <p id="reportText" class="danger" style="font-size:12px;"></p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>設定（保存で次回以降も有効）</h2>
+    <div class="grid">
+      <div><label>男子：傾き a</label><input id="mSlope" type="number" step="0.0000001"></div>
+      <div><label>男子：切片 b</label><input id="mIntercept" type="number" step="0.0000001"></div>
+      <div><label>男子：残差SD</label><input id="mSD" type="number" step="0.0000001"></div>
+      <div><label>女子：傾き a</label><input id="fSlope" type="number" step="0.0000001"></div>
+      <div><label>女子：切片 b</label><input id="fIntercept" type="number" step="0.0000001"></div>
+      <div><label>女子：残差SD</label><input id="fSD" type="number" step="0.0000001"></div>
+    </div>
+
+    <div class="row" style="margin-top:12px;">
+      <div><label>S上限（SD係数・未満）</label><input id="sdS" type="number" step="0.1"></div>
+      <div><label>A上限（SD係数・未満）</label><input id="sdA" type="number" step="0.1"></div>
+      <div><label>B上限（SD係数・未満）</label><input id="sdB" type="number" step="0.1"></div>
+      <div><label>C上限（SD係数・未満）</label><input id="sdC" type="number" step="0.1"></div>
+    </div>
+
+    <div class="row" style="margin-top:12px;">
+      <button class="btn" id="btnSave">保存</button>
+      <button class="btn ghost" id="btnReset">初期値に戻す</button>
+      <button class="btn ghost" id="btnExport">設定をエクスポート</button>
+      <button class="btn ghost" id="btnImport">設定をインポート</button>
+    </div>
+    <p class="muted">保存先：この端末のブラウザ（localStorage）。</p>
+  </div>
+
+<script>
+(function(){
+  const defaultConfig = {
+    male:   { a: 0.63030767, b: 1.971437614, sd: 0.632161135 },
+    female: { a: 0.6449,     b: 2.9679,      sd: 0.9925 },
+    thresh: { S: -0.6, A: 0.0, B: 1.0, C: 2.0 }
+  };
+  function loadConfig(){
+    try{ const raw = localStorage.getItem("hurdleProConfig");
+      if(!raw) return JSON.parse(JSON.stringify(defaultConfig));
+      const p = JSON.parse(raw);
+      return { male:{...defaultConfig.male, ...(p.male||{})},
+               female:{...defaultConfig.female, ...(p.female||{})},
+               thresh:{...defaultConfig.thresh, ...(p.thresh||{})} };
+    }catch(e){ return JSON.parse(JSON.stringify(defaultConfig)); }
+  }
+  function saveConfig(cfg){ localStorage.setItem("hurdleProConfig", JSON.stringify(cfg)); }
+  let config = loadConfig();
+
+  function refreshUI(){
+    predEl.textContent = "";
+    document.getElementById("mSlope").value = config.male.a;
+    document.getElementById("mIntercept").value = config.male.b;
+    document.getElementById("mSD").value = config.male.sd;
+    document.getElementById("fSlope").value = config.female.a;
+    document.getElementById("fIntercept").value = config.female.b;
+    document.getElementById("fSD").value = config.female.sd;
+    document.getElementById("sdS").value = config.thresh.S;
+    document.getElementById("sdA").value = config.thresh.A;
+    document.getElementById("sdB").value = config.thresh.B;
+    document.getElementById("sdC").value = config.thresh.C;
+  }
+
+  const predEl = document.getElementById("pred");
+  refreshUI();
+
+  document.getElementById("btnSave").addEventListener("click", ()=>{
+    config.male.a = parseFloat(document.getElementById("mSlope").value);
+    config.male.b = parseFloat(document.getElementById("mIntercept").value);
+    config.male.sd = parseFloat(document.getElementById("mSD").value);
+    config.female.a = parseFloat(document.getElementById("fSlope").value);
+    config.female.b = parseFloat(document.getElementById("fIntercept").value);
+    config.female.sd = parseFloat(document.getElementById("fSD").value);
+    config.thresh.S = parseFloat(document.getElementById("sdS").value);
+    config.thresh.A = parseFloat(document.getElementById("sdA").value);
+    config.thresh.B = parseFloat(document.getElementById("sdB").value);
+    config.thresh.C = parseFloat(document.getElementById("sdC").value);
+    saveConfig(config);
+    alert("設定を保存しました");
+  });
+
+  document.getElementById("btnReset").addEventListener("click", ()=>{
+    config = JSON.parse(JSON.stringify(defaultConfig));
+    saveConfig(config);
+    refreshUI();
+    alert("初期値に戻しました");
+  });
+
+  document.getElementById("btnExport").addEventListener("click", ()=>{
+    const blob = new Blob([JSON.stringify(config,null,2)], {type:"application/json"});
+    const url = URL.createObjectURL(blob);
+    const a=document.createElement("a"); a.href=url; a.download="hurdle_pro_config.json"; a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById("btnImport").addEventListener("click", ()=>{
+    const inp = document.createElement("input"); inp.type="file"; inp.accept="application/json";
+    inp.onchange = e=>{
+      const file = e.target.files[0]; const reader = new FileReader();
+      reader.onload = ()=>{
+        try{
+          const p = JSON.parse(reader.result);
+          config = { male:{...config.male, ...(p.male||{})},
+                     female:{...config.female, ...(p.female||{})},
+                     thresh:{...config.thresh, ...(p.thresh||{})} };
+          saveConfig(config); refreshUI(); alert("設定をインポートしました");
+        }catch(err){ alert("JSONの読み込みに失敗しました"); }
+      };
+      reader.readAsText(file);
+    };
+    inp.click();
+  });
+
+  function parseTime(s){ s=(s||"").trim(); if(!/^\d+(\.\d+)?$/.test(s)) return NaN; return parseFloat(s); }
+  function r2(x){ return Math.round(x*100)/100; }
+
+  function params(g){ return g==="男子"?config.male:config.female; }
+  function bounds(pred, sd){
+    const t=config.thresh;
+    return {S: pred + t.S*sd, A: pred + t.A*sd, B: pred + t.B*sd, C: pred + t.C*sd};
+  }
+  function render(pred, sd){
+    const b=bounds(pred,sd);
+    ranges.innerHTML =
+      `<p>S評価：${r2(b.S)} 秒 未満（含まない）</p>`+
+      `<p>A評価：${r2(b.S)} 秒 以上 かつ ${r2(b.A)} 秒 未満</p>`+
+      `<p>B評価：${r2(b.A)} 秒 以上 かつ ${r2(b.B)} 秒 未満</p>`+
+      `<p>C評価：${r2(b.B)} 秒 以上 かつ ${r2(b.C)} 秒 未満</p>`+
+      `<p>D評価：${r2(b.C)} 秒 以上（含む）</p>`;
+  }
+
+  const ranges = document.getElementById("ranges");
+
+  document.getElementById("btnPredict").addEventListener("click", ()=>{
+    const g=document.getElementById("gender").value;
+    const t100=parseTime(document.getElementById("t100").value);
+    if(isNaN(t100)){ alert("100mは半角数字＋小数点で入力してください"); return; }
+    const p=params(g); const pred=p.a*t100 + p.b;
+    predEl.textContent = r2(pred);
+    render(pred, p.sd);
+    document.getElementById("result").style.display="block";
+  });
+
+  document.getElementById("btnEval").addEventListener("click", ()=>{
+    const g=document.getElementById("gender").value;
+    const t100=parseTime(document.getElementById("t100").value);
+    const t60=parseTime(document.getElementById("t60").value);
+    if(isNaN(t100)||isNaN(t60)){ alert("半角数字＋小数点で入力してください"); return; }
+    const p=params(g); const pred=p.a*t100 + p.b; const b=bounds(pred,p.sd);
+    let grade="D";
+    if(t60 < b.S) grade="S";
+    else if(t60 < b.A) grade="A";
+    else if(t60 < b.B) grade="B";
+    else if(t60 < b.C) grade="C";
+    document.getElementById("evalText").innerHTML = `評価結果：<strong>${grade}</strong>`;
+    if(grade==="D"){
+      const excess = Math.max(0, t60 - b.C);
+      const chars = Math.ceil(excess*100)*10;
+      document.getElementById("reportText").textContent = `D評価のため、${chars}文字のレポートを提出してください。`;
+    } else {
+      document.getElementById("reportText").textContent = "";
+    }
+  });
+})();
+</script>
+</body>
+</html>
